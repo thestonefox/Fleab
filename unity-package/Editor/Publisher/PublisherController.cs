@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.Build;
@@ -26,7 +27,7 @@ namespace Fleab.Publisher
             }
             catch (Exception error) { Debug.LogError("Fleab: Unity built successfully, but publishing could not start. Original build preserved. " + error); }
         }
-        internal static BuildRecord Capture(BuildReport report, BuildRecord saved = null)
+        internal static BuildRecord Capture(BuildReport report, BuildRecord saved = null, bool explicitRequest = false)
         {
             if (report == null || report.summary.result != BuildResult.Succeeded) return null;
 #if UNITY_6000_6_OR_NEWER
@@ -42,7 +43,7 @@ namespace Fleab.Publisher
             }
             var settings = PublisherSettings.instance;
             bool server = report.summary.GetSubtarget<StandaloneBuildSubtarget>() == StandaloneBuildSubtarget.Server;
-            if (!settings.Allows(server)) return null;
+            if (!explicitRequest && !settings.Allows(server)) return null;
 #if UNITY_6000_6_OR_NEWER
             if (saved != null && saved.sessionGuid == report.summary.buildSessionGuid.ToString()) return saved;
 #endif
@@ -61,28 +62,38 @@ namespace Fleab.Publisher
     internal static class PublisherController
     {
         static readonly string RecordPath = Path.GetFullPath("Library/Fleab/last-build.json");
+        static readonly string ExplicitPath = Path.GetFullPath("Library/Fleab/last-explicit.json");
+        static readonly int EditorThread = Thread.CurrentThread.ManagedThreadId;
         static Task<string> task;
+        static bool callerHandlesResult;
+        public static bool RetryExplicit => File.Exists(ExplicitPath);
         static readonly object Gate = new object();
         static string phase;
         static float fraction;
         public static bool Busy => task != null;
         static PublisherController() { EditorApplication.quitting += OnQuit; }
-        static void OnQuit() { if (Busy) Debug.LogWarning("Fleab publishing was interrupted. Use Publish Last Build after reopening the project."); }
+        static void OnQuit() { if (Busy && !task.IsCompleted) Debug.LogWarning("Fleab publishing was interrupted. Use Retry Publish after reopening the project."); }
 
-        public static void Remember(BuildRecord record)
+        public static void Remember(BuildRecord record) => Save(RecordPath, record);
+        static void Save(string path, BuildRecord record)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(RecordPath));
-            string tmp = RecordPath + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonUtility.ToJson(record, true));
-            if (File.Exists(RecordPath)) File.Replace(tmp, RecordPath, null); else File.Move(tmp, RecordPath);
+            if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
         }
 
         [MenuItem("Tools/Fleab/Publish Last Build")]
-        public static void PublishLast()
+        public static void PublishLast() => PublishFromMenu(false);
+
+        [MenuItem("Tools/Fleab/Retry Publish")]
+        internal static void Retry() => PublishFromMenu(RetryExplicit);
+
+        static void PublishFromMenu(bool retryExplicit)
         {
             try
             {
-                Start(LastRecord());
+                Start(retryExplicit ? ExplicitRecord() : LastRecord(), retryExplicit);
             }
             catch (Exception error) { if (Application.isBatchMode) Debug.LogException(error); else EditorUtility.DisplayDialog("Fleab Publisher", error.Message, "OK"); }
         }
@@ -106,24 +117,59 @@ namespace Fleab.Publisher
             if (saved == null) throw new IOException("No successful desktop build matches the build types selected in Tools > Fleab > Settings.");
             return saved;
         }
-        [MenuItem("Tools/Fleab/Retry Publish")]
-        static void Retry() => PublishLast();
-
-        public static void Start(BuildRecord record)
+        internal static BuildRecord ExplicitRecord()
         {
+            if (!RetryExplicit) throw new IOException("No explicit publication is available to retry.");
+            return JsonUtility.FromJson<BuildRecord>(File.ReadAllText(ExplicitPath));
+        }
+
+        internal static Task<string> Request(Func<BuildRecord> capture,
+            IProgress<(string phase, float fraction)> progress, CancellationToken token)
+        {
+            try
+            {
+                if (Thread.CurrentThread.ManagedThreadId != EditorThread)
+                    throw new InvalidOperationException("Call FleabPublisher on Unity's Editor thread.");
+                if (token.IsCancellationRequested) return Task.FromCanceled<string>(token);
+                if (Busy && task.IsCompleted) Poll();
+                if (Busy) throw new InvalidOperationException("Fleab is already publishing a build.");
+                var record = capture();
+                Save(ExplicitPath, record);
+                return Begin(record, true, progress, token);
+            }
+            catch (Exception error) { return Task.FromException<string>(error); }
+        }
+
+        public static void Start(BuildRecord record, bool retryExplicit = false)
+        {
+            if (Busy && task.IsCompleted && callerHandlesResult) Poll();
             if (Busy) { Debug.LogWarning("Fleab is already publishing a build. Retry when it finishes."); return; }
+            if (!retryExplicit && RetryExplicit) File.Delete(ExplicitPath);
+            Begin(record, false, null, default);
+        }
+
+        static Task<string> Begin(BuildRecord record, bool fromApi,
+            IProgress<(string phase, float fraction)> progress, CancellationToken token)
+        {
             string destination = PublisherSettings.instance.publishingDirectory;
             phase = "Packaging"; fraction = 0;
+            callerHandlesResult = fromApi;
             EditorApplication.LockReloadAssemblies();
-            task = Task.Run(() => ArchivePublisher.Publish(record, destination, (p, f) => { lock (Gate) { phase = p; fraction = f; } }));
+            task = Task.Run(() => ArchivePublisher.Publish(record, destination, (p, f) =>
+            {
+                lock (Gate) { phase = p; fraction = f; }
+                progress?.Report((p, f));
+            }, token), token);
             EditorApplication.update += Poll;
+            return task;
         }
         static void Poll()
         {
-            if (!Application.isBatchMode) { lock (Gate) EditorUtility.DisplayProgressBar("Fleab Publisher", phase, fraction); }
+            if (!callerHandlesResult && !Application.isBatchMode) { lock (Gate) EditorUtility.DisplayProgressBar("Fleab Publisher", phase, fraction); }
             if (!task.IsCompleted) return;
             try
             {
+                if (callerHandlesResult) return;
                 string path = task.GetAwaiter().GetResult();
                 Debug.Log("Fleab published: " + path);
                 if (SceneView.lastActiveSceneView != null) SceneView.lastActiveSceneView.ShowNotification(new GUIContent("Fleab build published"));
@@ -133,7 +179,13 @@ namespace Fleab.Publisher
                 Debug.LogError("Fleab publishing failed. Unity output preserved. Retry with Tools > Fleab > Retry Publish.\n" + error);
                 if (!Application.isBatchMode) EditorUtility.DisplayDialog("Fleab publishing failed", error.Message + "\n\nOriginal build preserved. Use Tools > Fleab > Retry Publish.", "OK");
             }
-            finally { task = null; EditorUtility.ClearProgressBar(); EditorApplication.update -= Poll; EditorApplication.UnlockReloadAssemblies(); }
+            finally
+            {
+                task = null;
+                if (!callerHandlesResult) EditorUtility.ClearProgressBar();
+                EditorApplication.update -= Poll;
+                EditorApplication.UnlockReloadAssemblies();
+            }
         }
     }
 }

@@ -62,14 +62,16 @@ namespace Fleab.Publisher
             if (EditorGUI.EndChangeCheck()) settings.Persist();
             if (string.IsNullOrWhiteSpace(settings.publishingDirectory) || !Path.IsPathRooted(settings.publishingDirectory))
                 EditorGUILayout.HelpBox("Choose an absolute local folder or a mounted network share. Unity's build output is detected automatically.", MessageType.Info);
-            using (new EditorGUI.DisabledScope(PublisherController.Busy || !settings.AnyBuildType))
+            using (new EditorGUI.DisabledScope(PublisherController.Busy))
             {
                 GUILayout.Space(16);
                 EditorGUILayout.LabelField("Last build", EditorStyles.boldLabel);
                 GUILayout.Space(8);
                 EditorGUILayout.BeginHorizontal();
-                if (GUILayout.Button("Publish last build", GUILayout.Height(28))) PublisherController.PublishLast();
-                if (GUILayout.Button("Retry publish", GUILayout.Height(28))) PublisherController.PublishLast();
+                using (new EditorGUI.DisabledScope(!settings.AnyBuildType))
+                    if (GUILayout.Button("Publish last build", GUILayout.Height(28))) PublisherController.PublishLast();
+                using (new EditorGUI.DisabledScope(!settings.AnyBuildType && !PublisherController.RetryExplicit))
+                    if (GUILayout.Button("Retry publish", GUILayout.Height(28))) PublisherController.Retry();
                 EditorGUILayout.EndHorizontal();
             }
             GUILayout.EndVertical();
