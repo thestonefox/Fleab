@@ -31,8 +31,10 @@ release. The highest-impact original commit in that PR determines its bump:
 
 This policy also applies before 1.0: a breaking PR after 0.1.0 produces 1.0.0.
 Other types (`test`, `build`, `ci`, `chore`, `perf`, etc.) and nonconventional
-subjects default to patch, so every merged PR qualifies. Direct pushes to main
-run validation but do not allocate an automatic release.
+subjects default to patch, so every merged PR qualifies. Each push to `main`
+starts a check for merged PRs missing releases. A direct push can recover
+earlier merges but receives no version of its own. This works with GitHub's
+default public repository policy for `pull_request_target`.
 
 Breaking-change syntax:
 
