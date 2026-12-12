@@ -25,9 +25,16 @@ a Windows client, Fleab skips both servers and packages only the client's
 normal output. Use separate output folders so Unity preserves each player.
 
 An excluded build leaves the last eligible record and any publication in
-progress alone. Clearing both boxes prevents all new publications, including
-**Publish Last Build** and **Retry Publish**. Both commands use the current
-selection even when automatic publishing is off.
+progress alone. Clearing both boxes stops automatic capture and publication.
+**Publish Last Build** and **Retry Publish** apply the current filters to
+captured builds even when automatic publishing is off. Explicit script
+requests and their retries work with either or both boxes cleared.
+
+## Publishing from an Editor script
+
+See the [package API guide and complete examples](../unity-package/Documentation~/index.md#editor-api)
+to publish a completed Unity report or a prepared directory, set Unix
+executable permissions, handle cancellation and retry in batch mode.
 
 ## Build detection and publishing
 

@@ -40,7 +40,9 @@ privilege; an unavailable privilege fails staging without changing installation.
 Modes retain ordinary Unix rwx bits (no setuid/setgid/sticky). Directories need
 owner rwx for staging. When the publisher runs on Windows, known entry points,
 `.so` libraries and `Contents/MacOS` files receive 0755, other files 0644.
-On Unix, file modes are preserved. Symlink payloads are never dereferenced.
+On Unix, file modes are preserved. For explicit folder publications,
+`executableFiles` adds execute bits (0111) to selected regular files on
+any host. Symlink payloads are never dereferenced.
 
 Publisher compression level is 3 with the Zstandard content checksum enabled
 to detect accidental payload corruption. This is not authentication or a
