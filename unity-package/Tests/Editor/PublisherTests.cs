@@ -8,6 +8,51 @@ namespace Fleab.Publisher.Tests
 {
     public sealed class PublisherTests
     {
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public void BuildFiltersRoundTrip(bool clients, bool servers)
+        {
+            var settings = PublisherSettings.instance;
+            string original = EditorJsonUtility.ToJson(settings);
+            try
+            {
+                settings.excludeGameClients = !clients;
+                settings.excludeDedicatedServers = !servers;
+                string json = EditorJsonUtility.ToJson(settings);
+                settings.excludeGameClients = clients;
+                settings.excludeDedicatedServers = servers;
+                EditorJsonUtility.FromJsonOverwrite(json, settings);
+                Assert.AreEqual(clients, settings.Allows(false));
+                Assert.AreEqual(servers, settings.Allows(true));
+                Assert.AreEqual(clients || servers, settings.AnyBuildType);
+                if (!clients && !servers)
+                    Assert.Throws<IOException>(() => PublisherController.LastRecord());
+            }
+            finally { EditorJsonUtility.FromJsonOverwrite(original, settings); }
+        }
+
+        [Test]
+        public void ClientsOnlySkipsBothServersInSequence()
+        {
+            var settings = PublisherSettings.instance;
+            bool clients = settings.excludeGameClients, servers = settings.excludeDedicatedServers;
+            try
+            {
+                settings.excludeGameClients = false;
+                settings.excludeDedicatedServers = true;
+                var builds = new[]
+                {
+                    new BuildRecord { platform = "Windows64", server = true },
+                    new BuildRecord { platform = "Linux64", server = true },
+                    new BuildRecord { platform = "Windows64", server = false }
+                };
+                CollectionAssert.AreEqual(new[] { builds[2] }, Array.FindAll(builds, b => settings.Allows(b.server)));
+            }
+            finally { settings.excludeGameClients = clients; settings.excludeDedicatedServers = servers; }
+        }
+
         [TestCase(360)]
         [TestCase(830)]
         [TestCase(1600)]
