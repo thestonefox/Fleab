@@ -17,6 +17,7 @@ namespace Fleab.Publisher
         public bool server;
         public string root;
         public string[] entries;
+        public string[] executableFiles;
 
         public string ArchiveName => NameToken(product) + "_" + NameToken(version) + "_" + timestamp + "_" + platform + (server ? "_Server" : "") + ".tar.zst";
 

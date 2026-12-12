@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using ZstdSharp;
 
 namespace Fleab.Publisher
@@ -24,12 +25,13 @@ namespace Fleab.Publisher
             }
         }
 
-        static List<Entry> Enumerate(BuildRecord record)
+        static List<Entry> Enumerate(BuildRecord record, CancellationToken token)
         {
             var entries = new List<Entry>(); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Action<string> walk = null;
             walk = relative =>
             {
+                token.ThrowIfCancellationRequested();
                 ValidateName(relative);
                 string parent = record.root;
                 var components = relative.Split('/');
@@ -49,6 +51,13 @@ namespace Fleab.Publisher
             };
             foreach (string entry in record.entries) walk(entry);
             var names = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
+            foreach (string file in record.executableFiles ?? Array.Empty<string>())
+            {
+                ValidateName(file);
+                if (!names.TryGetValue(file, out var executable) || executable.Directory || executable.Link != null)
+                    throw new IOException("Expected a regular executable file in the archive: " + file);
+                executable.Mode |= 73; // 0111
+            }
             foreach (Entry entry in entries.Where(e => e.Link != null))
             {
                 string resolved = ResolveLinks(NormalizeLink(entry.Name, entry.Link), names, 0);
@@ -96,9 +105,12 @@ namespace Fleab.Publisher
         }
 
         public static void Create(BuildRecord record, string archive, Action<string, float> progress = null)
+            => Create(record, archive, progress, default);
+
+        internal static void Create(BuildRecord record, string archive, Action<string, float> progress, CancellationToken token)
         {
             progress?.Invoke("Packaging", 0);
-            List<Entry> entries = Enumerate(record);
+            List<Entry> entries = Enumerate(record, token);
             using (var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 using (var zstd = new CompressionStream(output, 3, leaveOpen: true))
@@ -107,6 +119,7 @@ namespace Fleab.Publisher
                     int index = 0;
                     foreach (Entry e in entries)
                     {
+                        token.ThrowIfCancellationRequested();
                         progress?.Invoke("Compression", (float)index++ / entries.Count);
                         long size = e.Directory || e.Link != null ? 0 : new FileInfo(e.Full).Length;
                         var pax = new StringBuilder();
@@ -124,7 +137,11 @@ namespace Fleab.Publisher
                             using (var input = new FileStream(e.Full, FileMode.Open, FileAccess.Read, FileShare.Read))
                             {
                                 long written = 0; var buffer = new byte[131072]; int n;
-                                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) { zstd.Write(buffer, 0, n); written += n; }
+                                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) {
+                                    token.ThrowIfCancellationRequested();
+                                    zstd.Write(buffer, 0, n);
+                                    written += n;
+                                }
                                 if (written != size) throw new IOException("Build file changed during compression: " + e.Full);
                             }
                             Pad(zstd, size);
@@ -156,7 +173,9 @@ namespace Fleab.Publisher
         { Text(header, offset, length, Convert.ToString(value, 8).PadLeft(length - 1, '0') + "\0"); }
         static void Pad(Stream stream, long length) { int n = (int)((512 - length % 512) % 512); stream.Write(Zero, 0, n); }
 
-        public static void Validate(string archive)
+        public static void Validate(string archive) => Validate(archive, default);
+
+        internal static void Validate(string archive, CancellationToken token)
         {
             // Full decompression checks truncation and zstd errors. Also inspect
             // each TAR header/checksum and ensure its payload is present.
@@ -167,6 +186,7 @@ namespace Fleab.Publisher
                 long? paxSize = null;
                 while (true)
                 {
+                    token.ThrowIfCancellationRequested();
                     ReadExact(stream, header, 512);
                     if (header.All(b => b == 0)) { ReadExact(stream, header, 512); if (header.Any(b => b != 0)) throw new IOException("Invalid TAR ending."); break; }
                     int expected = Convert.ToInt32(Encoding.ASCII.GetString(header, 148, 8).Trim('\0', ' '), 8);
@@ -193,7 +213,13 @@ namespace Fleab.Publisher
                     }
                     if (paxSize.HasValue) { size = paxSize.Value; paxSize = null; }
                     long remaining = size + (512 - size % 512) % 512;
-                    while (remaining > 0) { int n = (int)Math.Min(buffer.Length, remaining); ReadExact(stream, buffer, n); remaining -= n; }
+                    while (remaining > 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int n = (int)Math.Min(buffer.Length, remaining);
+                        ReadExact(stream, buffer, n);
+                        remaining -= n;
+                    }
                 }
                 int read; while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) if (buffer.Take(read).Any(b => b != 0)) throw new IOException("Unexpected archive trailer.");
             }

@@ -26,10 +26,22 @@ namespace Fleab.Publisher.Tests
             string published = Path.Combine(root, "published");
             Directory.CreateDirectory(Path.GetDirectoryName(output)); Directory.CreateDirectory(published);
             var settings = PublisherSettings.instance;
+            const string asset = "ProjectSettings/FleabSettings.asset";
+            if (!File.Exists(asset) || !File.ReadAllText(asset).Contains("excludeGameClients:"))
+            {
+                Assert.IsTrue(settings.Allows(false), "New and legacy projects must allow game clients");
+                Assert.IsTrue(settings.Allows(true), "New and legacy projects must allow dedicated servers");
+            }
+            bool oldClients = settings.excludeGameClients, oldServers = settings.excludeDedicatedServers;
+            const string retryPath = "Library/Fleab/last-explicit.json";
+            byte[] prior = File.Exists(retryPath) ? File.ReadAllBytes(retryPath) : null;
             bool oldEnabled = settings.automaticPublishing; string oldDirectory = settings.publishingDirectory;
             string oldName = settings.buildNameOverride;
             try
             {
+                File.Delete(retryPath);
+                settings.excludeGameClients = false;
+                settings.excludeDedicatedServers = true;
                 settings.automaticPublishing = false; settings.publishingDirectory = published; settings.buildNameOverride = "Fleab_Test";
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 new GameObject("Camera", typeof(Camera));
@@ -38,9 +50,43 @@ namespace Fleab.Publisher.Tests
                 var report = BuildPipeline.BuildPlayer(options);
                 Assert.AreEqual(BuildResult.Succeeded, report.summary.result);
                 Assert.IsFalse(PublisherController.Busy, "Disabled publishing must not start");
-                Assert.IsTrue(File.Exists("Library/Fleab/last-build.json"));
+                const string recordPath = "Library/Fleab/last-build.json";
+                Assert.IsTrue(File.Exists(recordPath));
+                string original = File.ReadAllText(recordPath);
+                settings.excludeGameClients = true;
+                settings.excludeDedicatedServers = false;
+                settings.automaticPublishing = true;
+                settings.buildNameOverride = "Ignored";
+                new SuccessfulBuildHook().OnPostprocessBuild(report);
+                Assert.IsFalse(PublisherController.Busy);
+                Assert.AreEqual(original, File.ReadAllText(recordPath));
+                Assert.IsNull(SuccessfulBuildHook.Capture(report, JsonUtility.FromJson<BuildRecord>(original)));
+                Assert.Throws<IOException>(() => PublisherController.LastRecord(),
+                    "Neither history nor the saved client may bypass the server-only filter");
+                if (Application.isBatchMode)
+                {
+                    LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("No successful desktop build matches"));
+                    Assert.IsTrue(EditorApplication.ExecuteMenuItem("Tools/Fleab/Retry Publish"));
+                    Assert.IsFalse(PublisherController.Busy);
+                }
+                Assert.AreEqual(original, File.ReadAllText(recordPath));
+                settings.automaticPublishing = false;
+                settings.excludeDedicatedServers = true;
+                settings.buildNameOverride = "Explicit";
+                var requested = FleabPublisher.PublishBuildAsync(report);
+                while (!requested.IsCompleted) yield return null;
+                string explicitPath = requested.GetAwaiter().GetResult();
+                StringAssert.StartsWith("Explicit_", Path.GetFileName(explicitPath));
+                Assert.IsTrue(File.Exists(explicitPath));
+                Assert.AreEqual(original, File.ReadAllText(recordPath));
+                Assert.Throws<IOException>(() => PublisherController.LastRecord());
+                while (PublisherController.Busy) yield return null;
+                settings.excludeGameClients = false;
+                settings.excludeDedicatedServers = true;
+                settings.automaticPublishing = false;
+                settings.buildNameOverride = "Fleab_Test";
 #if UNITY_6000_6_OR_NEWER
-                File.Delete("Library/Fleab/last-build.json"); // Exercise BuildHistory recovery.
+                File.Delete(recordPath); // Exercise BuildHistory recovery.
 #endif
                 int before = Directory.GetFiles(published, "*.tar.zst").Length;
                 PublisherController.PublishLast();
@@ -53,6 +99,11 @@ namespace Fleab.Publisher.Tests
                 Assert.AreEqual(BuildResult.Succeeded, report.summary.result);
                 Assert.IsTrue(PublisherController.Busy,
                     "Automatic publishing must start before another editor update");
+                string active = File.ReadAllText(recordPath);
+                settings.excludeGameClients = true;
+                new SuccessfulBuildHook().OnPostprocessBuild(report);
+                Assert.IsTrue(PublisherController.Busy);
+                Assert.AreEqual(active, File.ReadAllText(recordPath));
                 // Block the editor test thread deliberately: the filesystem
                 // worker must publish even when no editor updates are serviced.
                 var backgroundDeadline = DateTime.UtcNow.AddSeconds(180);
@@ -70,6 +121,8 @@ namespace Fleab.Publisher.Tests
             }
             finally
             {
+                if (prior == null) File.Delete(retryPath); else File.WriteAllBytes(retryPath, prior);
+                settings.excludeGameClients = oldClients; settings.excludeDedicatedServers = oldServers;
                 settings.automaticPublishing = oldEnabled; settings.publishingDirectory = oldDirectory; settings.buildNameOverride = oldName;
             }
         }

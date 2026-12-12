@@ -2,6 +2,8 @@
   "name": "Fleab.Publisher.Tests",
   "references": ["Fleab.Publisher.Editor"],
   "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll", "ZstdSharp.dll"],
   "optionalUnityReferences": ["TestAssemblies"],
   "autoReferenced": false
 }

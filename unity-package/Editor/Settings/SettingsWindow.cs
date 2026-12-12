@@ -39,6 +39,10 @@ namespace Fleab.Publisher
             EditorGUI.BeginChangeCheck();
             settings.automaticPublishing = EditorGUILayout.ToggleLeft("Publish successful builds automatically", settings.automaticPublishing);
             GUILayout.Space(12);
+            EditorGUILayout.LabelField("Build types to publish", EditorStyles.boldLabel);
+            settings.excludeGameClients = !EditorGUILayout.ToggleLeft("Game clients", !settings.excludeGameClients);
+            settings.excludeDedicatedServers = !EditorGUILayout.ToggleLeft("Dedicated servers", !settings.excludeDedicatedServers);
+            GUILayout.Space(12);
             EditorGUILayout.LabelField("Publish folder");
             // Reserve one editor line; the source icon texture must not size the row.
             var row = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
@@ -64,8 +68,10 @@ namespace Fleab.Publisher
                 EditorGUILayout.LabelField("Last build", EditorStyles.boldLabel);
                 GUILayout.Space(8);
                 EditorGUILayout.BeginHorizontal();
-                if (GUILayout.Button("Publish last build", GUILayout.Height(28))) PublisherController.PublishLast();
-                if (GUILayout.Button("Retry publish", GUILayout.Height(28))) PublisherController.PublishLast();
+                using (new EditorGUI.DisabledScope(!settings.AnyBuildType))
+                    if (GUILayout.Button("Publish last build", GUILayout.Height(28))) PublisherController.PublishLast();
+                using (new EditorGUI.DisabledScope(!settings.AnyBuildType && !PublisherController.RetryExplicit))
+                    if (GUILayout.Button("Retry publish", GUILayout.Height(28))) PublisherController.Retry();
                 EditorGUILayout.EndHorizontal();
             }
             GUILayout.EndVertical();
