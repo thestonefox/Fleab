@@ -1,8 +1,7 @@
 name: Release merged pull requests
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +13,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-24.04
     permissions:
       contents: write
