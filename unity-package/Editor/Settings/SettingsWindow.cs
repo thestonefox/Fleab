@@ -39,6 +39,10 @@ namespace Fleab.Publisher
             EditorGUI.BeginChangeCheck();
             settings.automaticPublishing = EditorGUILayout.ToggleLeft("Publish successful builds automatically", settings.automaticPublishing);
             GUILayout.Space(12);
+            EditorGUILayout.LabelField("Build types to publish", EditorStyles.boldLabel);
+            settings.excludeGameClients = !EditorGUILayout.ToggleLeft("Game clients", !settings.excludeGameClients);
+            settings.excludeDedicatedServers = !EditorGUILayout.ToggleLeft("Dedicated servers", !settings.excludeDedicatedServers);
+            GUILayout.Space(12);
             EditorGUILayout.LabelField("Publish folder");
             // Reserve one editor line; the source icon texture must not size the row.
             var row = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
@@ -58,7 +62,7 @@ namespace Fleab.Publisher
             if (EditorGUI.EndChangeCheck()) settings.Persist();
             if (string.IsNullOrWhiteSpace(settings.publishingDirectory) || !Path.IsPathRooted(settings.publishingDirectory))
                 EditorGUILayout.HelpBox("Choose an absolute local folder or a mounted network share. Unity's build output is detected automatically.", MessageType.Info);
-            using (new EditorGUI.DisabledScope(PublisherController.Busy))
+            using (new EditorGUI.DisabledScope(PublisherController.Busy || !settings.AnyBuildType))
             {
                 GUILayout.Space(16);
                 EditorGUILayout.LabelField("Last build", EditorStyles.boldLabel);

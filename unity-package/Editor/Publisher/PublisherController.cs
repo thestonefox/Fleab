@@ -26,7 +26,7 @@ namespace Fleab.Publisher
             }
             catch (Exception error) { Debug.LogError("Fleab: Unity built successfully, but publishing could not start. Original build preserved. " + error); }
         }
-        internal static BuildRecord Capture(BuildReport report)
+        internal static BuildRecord Capture(BuildReport report, BuildRecord saved = null)
         {
             if (report == null || report.summary.result != BuildResult.Succeeded) return null;
 #if UNITY_6000_6_OR_NEWER
@@ -41,10 +41,15 @@ namespace Fleab.Publisher
                 default: return null;
             }
             var settings = PublisherSettings.instance;
+            bool server = report.summary.GetSubtarget<StandaloneBuildSubtarget>() == StandaloneBuildSubtarget.Server;
+            if (!settings.Allows(server)) return null;
+#if UNITY_6000_6_OR_NEWER
+            if (saved != null && saved.sessionGuid == report.summary.buildSessionGuid.ToString()) return saved;
+#endif
             string name = string.IsNullOrWhiteSpace(settings.buildNameOverride) ? PlayerSettings.productName : settings.buildNameOverride;
             var files = Array.ConvertAll(report.GetFiles(), f => f.path);
             var record = BuildRecord.Discover(report.summary.outputPath, files, name, PlayerSettings.bundleVersion,
-                BuildArchitecture.Detect(report.summary.outputPath, os), report.summary.GetSubtarget<StandaloneBuildSubtarget>() == StandaloneBuildSubtarget.Server, report.summary.buildStartedAt);
+                BuildArchitecture.Detect(report.summary.outputPath, os), server, report.summary.buildStartedAt);
 #if UNITY_6000_6_OR_NEWER
             record.sessionGuid = report.summary.buildSessionGuid.ToString();
 #endif
@@ -83,22 +88,22 @@ namespace Fleab.Publisher
         }
         internal static BuildRecord LastRecord()
         {
+            var settings = PublisherSettings.instance;
+            if (!settings.AnyBuildType)
+                throw new IOException("Select a build type to publish in Tools > Fleab > Settings.");
             BuildRecord saved = File.Exists(RecordPath) ? JsonUtility.FromJson<BuildRecord>(File.ReadAllText(RecordPath)) : null;
+            if (saved != null && !settings.Allows(saved.server)) saved = null;
 #if UNITY_6000_6_OR_NEWER
             BuildHistory.Refresh();
             foreach (var guid in BuildHistory.GetAllBuilds())
             {
-                var report = BuildHistory.LoadBuildReport(guid);
-                if (report == null || report.summary.result != BuildResult.Succeeded) continue;
-                if (report.summary.buildType != BuildType.Player) continue;
-                var target = report.summary.platform;
-                if (target != BuildTarget.StandaloneWindows64 && target != BuildTarget.StandaloneLinux64 && target != BuildTarget.StandaloneOSX) continue;
-                if (saved != null && saved.sessionGuid == guid.ToString()) return saved;
-                var record = SuccessfulBuildHook.Capture(report);
-                if (record != null) { Remember(record); return record; }
+                var record = SuccessfulBuildHook.Capture(BuildHistory.LoadBuildReport(guid), saved);
+                if (record == null) continue;
+                if (record != saved) Remember(record);
+                return record;
             }
 #endif
-            if (saved == null) throw new IOException("No successful supported build is recorded. Build a desktop player once, then publish again.");
+            if (saved == null) throw new IOException("No successful desktop build matches the build types selected in Tools > Fleab > Settings.");
             return saved;
         }
         [MenuItem("Tools/Fleab/Retry Publish")]
