@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "version": "v0.9.1",
+  "previous_version": "v0.9.0",
+  "bump": "patch",
+  "pr_number": 11,
+  "merge_sha": "f7f7290d8fe90c02c4f4bc5596bc78f5d34ed6f7"
+}
