@@ -3,7 +3,7 @@
 Install `com.fleab.publisher` in Unity Package Manager using this Git URL:
 
 ```text
-https://github.com/thestonefox/Fleab.git?path=/unity-package#v0.1.0
+https://github.com/thestonefox/Fleab.git?path=/unity-package
 ```
 
 For a local checkout, use **Install package from disk** and select
@@ -11,12 +11,27 @@ For a local checkout, use **Install package from disk** and select
 target. Other Unity 6 versions are best effort; only the tested version is
 listed in the verification record.
 
-`Tools > Fleab > Settings` has three essential settings: automatic publishing
-(off by default), publishing directory, and optional build name override.
-They are saved per project in `ProjectSettings/FleabSettings.asset`. Commit
+In **Tools > Fleab > Settings**, choose a publishing directory and optionally
+override the build name. Automatic publishing is off by default.
+Settings are saved per project in `ProjectSettings/FleabSettings.asset`. Commit
 that asset only if its machine-specific destination suits your team.
 
-An `IPostprocessBuildWithReport` callback records successful supported desktop
+## Build types to publish
+
+**Game clients** and **Dedicated servers** are both checked by default,
+including after a package upgrade. For client-only publishing, clear
+**Dedicated servers**. If Unity builds Windows and Linux servers followed by
+a Windows client, Fleab skips both servers and packages only the client's
+normal output. Use separate output folders so Unity preserves each player.
+
+An excluded build leaves the last eligible record and any publication in
+progress alone. Clearing both boxes prevents all new publications, including
+**Publish Last Build** and **Retry Publish**. Both commands use the current
+selection even when automatic publishing is off.
+
+## Build detection and publishing
+
+An `IPostprocessBuildWithReport` callback records successful eligible desktop
 builds even when automatic publishing is off. It uses the report's target and
 `GetSubtarget<StandaloneBuildSubtarget>()`, not the filename, to identify
 Dedicated Servers. PE, ELF and Mach-O headers identify the actual output CPU,
@@ -40,7 +55,7 @@ error; the Settings window and Tools menu provide Retry Publish.
 
 `Publish Last Build` uses the persistent record in `Library/Fleab/last-build.json`.
 On Unity 6.6 it also queries the public BuildHistory API for the newest
-successful supported player build. The record retains build-time naming data.
+successful player matching the selected types. The record retains build-time naming data.
 When recovering an older build with no Fleab record, the current Product Name,
 name override and Player Settings version supply naming metadata; the original
 build start time supplies the timestamp. Publish before changing project
