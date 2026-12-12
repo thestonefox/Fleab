@@ -33,10 +33,13 @@ namespace Fleab.Publisher.Tests
                 Assert.IsTrue(settings.Allows(true), "New and legacy projects must allow dedicated servers");
             }
             bool oldClients = settings.excludeGameClients, oldServers = settings.excludeDedicatedServers;
+            const string retryPath = "Library/Fleab/last-explicit.json";
+            byte[] prior = File.Exists(retryPath) ? File.ReadAllBytes(retryPath) : null;
             bool oldEnabled = settings.automaticPublishing; string oldDirectory = settings.publishingDirectory;
             string oldName = settings.buildNameOverride;
             try
             {
+                File.Delete(retryPath);
                 settings.excludeGameClients = false;
                 settings.excludeDedicatedServers = true;
                 settings.automaticPublishing = false; settings.publishingDirectory = published; settings.buildNameOverride = "Fleab_Test";
@@ -67,6 +70,17 @@ namespace Fleab.Publisher.Tests
                     Assert.IsFalse(PublisherController.Busy);
                 }
                 Assert.AreEqual(original, File.ReadAllText(recordPath));
+                settings.automaticPublishing = false;
+                settings.excludeDedicatedServers = true;
+                settings.buildNameOverride = "Explicit";
+                var requested = FleabPublisher.PublishBuildAsync(report);
+                while (!requested.IsCompleted) yield return null;
+                string explicitPath = requested.GetAwaiter().GetResult();
+                StringAssert.StartsWith("Explicit_", Path.GetFileName(explicitPath));
+                Assert.IsTrue(File.Exists(explicitPath));
+                Assert.AreEqual(original, File.ReadAllText(recordPath));
+                Assert.Throws<IOException>(() => PublisherController.LastRecord());
+                while (PublisherController.Busy) yield return null;
                 settings.excludeGameClients = false;
                 settings.excludeDedicatedServers = true;
                 settings.automaticPublishing = false;
@@ -107,6 +121,7 @@ namespace Fleab.Publisher.Tests
             }
             finally
             {
+                if (prior == null) File.Delete(retryPath); else File.WriteAllBytes(retryPath, prior);
                 settings.excludeGameClients = oldClients; settings.excludeDedicatedServers = oldServers;
                 settings.automaticPublishing = oldEnabled; settings.publishingDirectory = oldDirectory; settings.buildNameOverride = oldName;
             }
